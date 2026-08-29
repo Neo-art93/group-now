@@ -6,7 +6,7 @@
 
 ## 下載與使用
 
-請從 [GitHub Releases](https://github.com/Neo-art93/group-now/releases/latest) 下載最新的 `Windows-x64-分享版.zip`：
+請從 [GitHub Releases](https://github.com/Neo-art93/group-now/releases/latest) 下載最新的 `group-now-版本-Windows-x64-portable.zip`：
 
 1. 將壓縮檔完整解壓縮到 USB；不要直接在壓縮檔內執行。
 2. 雙擊 `分組一下-0.1.3-Windows-x64.exe`，不需安裝或管理員權限。
