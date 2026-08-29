@@ -1,0 +1,11 @@
+node_modules/
+dist/
+release/
+分享包/
+outputs/
+分組一下資料/
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+*.log
+.DS_Store
