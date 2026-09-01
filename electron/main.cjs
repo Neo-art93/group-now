@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
+const { buildRecordPdfHtml, createRecordXlsxBuffer } = require('./record-export.cjs')
 
 const isDev = !app.isPackaged
 
@@ -47,6 +48,57 @@ function saveData(data) {
   return { ok: true, savedAt: new Date().toISOString() }
 }
 
+function safeExportBaseName(value) {
+  return String(value || '分組名單')
+    .replace(/[<>:"/\\|?*／＼\u0000-\u001f]/g, '_')
+    .replace(/[. ]+$/g, '')
+    .slice(0, 100) || '分組名單'
+}
+
+async function createRecordPdfBuffer(model) {
+  const exportWindow = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  try {
+    const html = buildRecordPdfHtml(model)
+    await exportWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    await exportWindow.webContents.executeJavaScript('document.fonts.ready.then(() => true)')
+    return await exportWindow.webContents.printToPDF({
+      printBackground: true,
+      preferCSSPageSize: true,
+    })
+  } finally {
+    exportWindow.destroy()
+  }
+}
+
+async function exportRecord(event, request) {
+  const format = request?.format
+  if (format !== 'xlsx' && format !== 'pdf') throw new Error('不支援的匯出格式。')
+  const extension = format
+  const baseName = safeExportBaseName(request?.baseName)
+  const parent = BrowserWindow.fromWebContents(event.sender) || undefined
+  const selection = await dialog.showSaveDialog(parent, {
+    title: format === 'xlsx' ? '匯出 Excel 分組名單' : '匯出 PDF 分組名單',
+    defaultPath: path.join(portableRoot(), `${baseName}.${extension}`),
+    filters: format === 'xlsx'
+      ? [{ name: 'Excel 活頁簿', extensions: ['xlsx'] }]
+      : [{ name: 'PDF 文件', extensions: ['pdf'] }],
+  })
+  if (selection.canceled || !selection.filePath) return { ok: false, canceled: true }
+
+  const output = format === 'xlsx'
+    ? await createRecordXlsxBuffer(request?.model)
+    : await createRecordPdfBuffer(request?.model)
+  await fs.promises.writeFile(selection.filePath, output)
+  return { ok: true, canceled: false, fileName: path.basename(selection.filePath) }
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1440,
@@ -81,6 +133,7 @@ app.whenReady().then(() => {
   ipcMain.handle('data:load', () => loadData())
   ipcMain.handle('data:save', (_event, data) => saveData(data))
   ipcMain.handle('data:path', () => dataFile())
+  ipcMain.handle('record:export', exportRecord)
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

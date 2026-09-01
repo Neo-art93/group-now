@@ -4,6 +4,8 @@ import {
   ArrowLeftRight,
   Check,
   ChevronRight,
+  Eye,
+  FileText,
   FileSpreadsheet,
   History,
   Import,
@@ -24,6 +26,8 @@ import {
 import { createGroups, validateManualGroups } from './grouping'
 import { normalizeSeatForMatch, parseFirstWorksheet } from './excelImport'
 import { removeClassroom } from './classroom'
+import { buildRecordExportModel, recordExportBaseName } from './recordExport'
+import type { RecordExportFormat } from './recordExport'
 import type {
   AppData,
   Classroom,
@@ -422,6 +426,23 @@ export default function App() {
     setPage('history')
   }
 
+  async function exportGroupingRecord(record: GroupingRecord, format: RecordExportFormat) {
+    if (!window.groupNow?.exportRecord) {
+      setError('請使用 Windows 可攜版匯出分組名單。')
+      return
+    }
+    try {
+      const response = await window.groupNow.exportRecord({
+        format,
+        model: buildRecordExportModel(record, data.schoolName),
+        baseName: recordExportBaseName(record),
+      })
+      if (!response.canceled) setToast(`已匯出 ${format === 'xlsx' ? 'Excel' : 'PDF'}：${response.fileName || '分組名單'}`)
+    } catch (exportError) {
+      setError(exportError instanceof Error ? exportError.message : '分組名單匯出失敗。')
+    }
+  }
+
   if (!loaded) return <div className="loading"><Sparkles /> 正在準備分組工具…</div>
 
   return (
@@ -507,7 +528,7 @@ export default function App() {
           />
         )}
 
-        {page === 'history' && <HistoryPage data={data} />}
+        {page === 'history' && <HistoryPage data={data} onExport={exportGroupingRecord} />}
       </main>
 
       {deleteTarget && (
@@ -791,19 +812,51 @@ function ResultPage(props: ResultPageProps) {
   )
 }
 
-function HistoryPage({ data }: { data: AppData }) {
+function HistoryPage({ data, onExport }: { data: AppData; onExport: (record: GroupingRecord, format: RecordExportFormat) => Promise<void> }) {
+  const [expandedId, setExpandedId] = useState(data.records[0]?.id ?? '')
+  const [exporting, setExporting] = useState('')
+
+  async function handleExport(record: GroupingRecord, format: RecordExportFormat) {
+    setExporting(`${record.id}-${format}`)
+    try {
+      await onExport(record, format)
+    } finally {
+      setExporting('')
+    }
+  }
+
   return (
     <div className="history-page">
       <span className="eyebrow">正式紀錄</span>
       <h1>每一次分組，都找得到。</h1>
+      <p className="history-lead">展開名單可再次投影給學生查看，也可以匯出 Excel 或 PDF 留存與分享。</p>
       <div className="record-list">
-        {data.records.map((record) => (
-          <article className="record-card" key={record.id}>
-            <div className="record-date"><strong>{new Date(record.activityAt).getDate()}</strong><span>{new Date(record.activityAt).toLocaleDateString('zh-TW', { month: 'short' })}</span></div>
-            <div className="record-info"><h3>{record.activityName}</h3><p>{record.classroomLabel}・{record.presentStudentIds.length} 人・{record.groups.length} 組</p>{record.overrides.length > 0 && <small>含人工覆寫</small>}</div>
-            <div className="record-groups">{record.groups.map((group) => <span key={group.id}>{group.name}<strong>{group.studentIds.length}</strong></span>)}</div>
-          </article>
-        ))}
+        {data.records.map((record) => {
+          const exportModel = buildRecordExportModel(record, data.schoolName)
+          const expanded = expandedId === record.id
+          return (
+            <article className={`record-card ${expanded ? 'expanded' : ''}`} key={record.id}>
+              <div className="record-date"><strong>{new Date(record.activityAt).getDate()}</strong><span>{new Date(record.activityAt).toLocaleDateString('zh-TW', { month: 'short' })}</span></div>
+              <div className="record-info"><h3>{record.activityName}</h3><p>{record.classroomLabel}・{exportModel.presentCount} 人・{record.groups.length} 組</p>{record.overrides.length > 0 && <small>含人工覆寫</small>}</div>
+              <div className="record-groups">{record.groups.map((group) => <span key={group.id}>{group.name}<strong>{group.studentIds.length}</strong></span>)}</div>
+              <div className="record-actions">
+                <button className="secondary compact" aria-expanded={expanded} onClick={() => setExpandedId(expanded ? '' : record.id)}><Eye size={15} />{expanded ? '收合名單' : '查看名單'}</button>
+                <button className="secondary compact" disabled={Boolean(exporting)} onClick={() => void handleExport(record, 'xlsx')}><FileSpreadsheet size={15} />{exporting === `${record.id}-xlsx` ? '匯出中…' : 'Excel'}</button>
+                <button className="secondary compact" disabled={Boolean(exporting)} onClick={() => void handleExport(record, 'pdf')}><FileText size={15} />{exporting === `${record.id}-pdf` ? '匯出中…' : 'PDF'}</button>
+              </div>
+              {expanded && (
+                <div className="record-roster" role="region" aria-label={`${record.activityName}分組名單`}>
+                  {exportModel.groups.map((group, groupIndex) => (
+                    <section className={`record-roster-group accent-${groupIndex % 5}`} key={`${record.id}-${group.name}-${groupIndex}`}>
+                      <header><h4>{group.name}</h4><span>{group.members.length} 人</span></header>
+                      <ol>{group.members.map((member, memberIndex) => <li key={`${member.seat}-${member.name}-${memberIndex}`}><strong>{member.seat || '—'}</strong><span>{member.name || `${member.seat} 號`}</span></li>)}</ol>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </article>
+          )
+        })}
         {!data.records.length && <div className="empty-state"><Archive /><h3>還沒有正式紀錄</h3><p>完成分組並按下「確認並儲存」後，紀錄會出現在這裡。</p></div>}
       </div>
     </div>
